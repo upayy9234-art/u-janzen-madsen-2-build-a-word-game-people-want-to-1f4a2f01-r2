@@ -1,0 +1,626 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chainlight — a word-chain lantern game</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+  <header id="masthead">
+    <div id="lantern" aria-hidden="true">
+      <svg viewBox="0 0 120 160" role="img" aria-label="Lantern">
+        <circle id="lantern-glow" cx="60" cy="84" r="52" fill="#ffb347" opacity="0.12"></circle>
+        <rect x="48" y="6" width="24" height="10" rx="3" fill="#3a2c1c"></rect>
+        <path d="M38 22 L82 22 L88 34 L32 34 Z" fill="#5a4126"></path>
+        <path d="M34 34 L86 34 L82 126 L38 126 Z" fill="#2a1f12" stroke="#8a6a3a" stroke-width="3"></path>
+        <path id="lantern-flame" d="M60 52 C70 68 72 82 66 96 C62 105 58 105 54 96 C48 82 50 68 60 52 Z" fill="#ffcf6e" opacity="0.25"></path>
+        <rect x="34" y="126" width="52" height="10" rx="3" fill="#5a4126"></rect>
+        <line x1="60" y1="34" x2="60" y2="126" stroke="#8a6a3a" stroke-width="2"></line>
+      </svg>
+    </div>
+    <div id="title-block">
+      <h1>Chainlight</h1>
+      <p id="tagline">Chain ten words. Reach 150 points. Light the lantern.</p>
+      <div id="progress-wrap" aria-label="Score progress">
+        <div id="progress-bar"></div>
+        <span id="progress-text">0 / 150</span>
+      </div>
+    </div>
+  </header>
+
+  <section id="howto" class="card">
+    <h2>How to play</h2>
+    <div id="example-chain" aria-label="Example chain">
+      <span class="tile-example">CAT</span>
+      <span class="arrow">&rarr;</span>
+      <span class="tile-example">TIGER</span>
+      <span class="arrow">&rarr;</span>
+      <span class="tile-example">RAIN</span>
+    </div>
+    <p class="howto-lead">Each word must start with the <strong>last letter</strong> of the word before it.</p>
+    <ul id="howto-list">
+      <li><strong>10 turns, 150 points</strong> lights the lantern. Your first word can start with any letter.</li>
+      <li>Longer words score more. Rare letters <strong>J Q X Z K V F W Y</strong> add bonus points.</li>
+      <li>Every turn has a <strong>Charm</strong> worth <strong>+5</strong>. Meet Charms back-to-back for streak bonuses.</li>
+      <li>Your last letter picks the next start. A start with fewer than 40 dictionary words is <strong>Brave</strong>: risky, but worth <strong>+4</strong>.</li>
+      <li>Type with your keyboard, press <strong>Enter</strong> to play. The Hint button helps twice per game, at &minus;3 points.</li>
+    </ul>
+    <button id="start-btn" class="primary-btn" type="button">Start the chain</button>
+  </section>
+
+  <section id="game" hidden>
+    <div id="status-row">
+      <div class="status-chip">Turn <strong id="turn-text">1 / 10</strong></div>
+      <div class="status-chip">Score <strong id="score-text">0</strong></div>
+      <div class="status-chip" id="streak-chip" hidden>Streak <strong id="streak-text"></strong></div>
+      <div class="status-chip">Hints left <strong id="hints-text">2</strong></div>
+    </div>
+
+    <div id="play-grid">
+      <div id="left-col">
+        <div class="card mini-card" id="required-card">
+          <h3>Next word starts with</h3>
+          <div id="required-letter">Any letter</div>
+          <div id="required-difficulty"></div>
+        </div>
+        <div class="card mini-card" id="charm-card">
+          <h3>Charm <span class="charm-points">+5</span></h3>
+          <p id="charm-text"></p>
+          <p id="charm-state"></p>
+        </div>
+      </div>
+
+      <div id="center-col">
+        <div class="card" id="board-card">
+          <h3 class="board-title">Your chain</h3>
+          <div id="chain-trail"><span id="chain-empty">No words yet — your first word can start anywhere.</span></div>
+          <div id="input-tiles" aria-label="Current word"></div>
+          <p id="message" role="status"></p>
+          <div id="button-row">
+            <button id="submit-btn" class="primary-btn" type="button">Play word</button>
+            <button id="hint-btn" class="ghost-btn" type="button">Hint (&minus;3)</button>
+            <button id="clear-btn" class="ghost-btn" type="button">Clear</button>
+          </div>
+          <p id="hint-text"></p>
+        </div>
+
+        <div class="card" id="preview-card">
+          <h3>Live preview</h3>
+          <ul id="preview-checks"></ul>
+          <div id="preview-breakdown"></div>
+          <p id="preview-next"></p>
+        </div>
+      </div>
+    </div>
+
+    <div id="end-panel" class="card" hidden>
+      <h2 id="end-title"></h2>
+      <p id="end-score"></p>
+      <ul id="end-stats"></ul>
+      <button id="again-btn" class="primary-btn" type="button">Play again</button>
+    </div>
+  </section>
+</div>
+
+<script>
+'use strict';
+
+/* Chainlight — a ten-word chain game. All rules live in the pure functions
+   below so the same code drives the page and the Node test suite. */
+
+const TARGET = 150;
+const TURNS = 10;
+const MIN_WORD = 3;
+const MAX_INPUT = 16;
+const BRAVE_THRESHOLD = 40;
+const RARE_CAP = 4;
+const CHARM_POINTS = 5;
+const STREAK_STEP = 2;
+const STREAK_CAP = 6;
+const BRAVE_POINTS = 4;
+const HINT_MAX = 2;
+const HINT_COST = 3;
+const RARE_LETTERS = new Set(['j', 'q', 'x', 'z', 'k', 'v', 'f', 'w', 'y']);
+const VOWELS = new Set(['a', 'e', 'i', 'o', 'u']);
+
+const WORDS_TEXT = `
+able about above absent absorb absurd accent accept access accident account accuse achieve acid across act action active actor acute adapt add address adjust admire admit adopt advance advice advise affair afraid after again age agency agenda agent agree ahead aid aim air alarm album alert alike alive alley allow ally almost alone aloud alpha already also altar alter always amber amount amuse anchor ancient anger angle angry animal ankle answer antique anxiety apart apple apply apron arch area arena argue arise armor around arrange arrest arrive arrow artist ash ask asleep aspect asset assign assist assume assure asthma athlete atlas atom attach attack attempt attend attract auction audio august aunt author autumn average avoid awake award aware awful awkward axis
+baby back badge bag bake balance ball band bank bar bare bargain barn barrier base basic basket bath battle bay beach beam bean bear beat beauty become bed bee beef before begin behave behind belief bell belong below belt bench benefit berry beside best betray better between beyond bicycle bid big bill bind bird birth bit bite bitter blade blame blank blast blaze blend bless blind block blood blow blue blur board boast boat body boil bold bolt bond bone book boost boot border borrow boss bottle bottom bounce bound bowl brain branch brave bread break breath breeze brick bridge brief bright bring brisk broad broken brook broom brother brown brush bubble bucket budget build bulk bullet bundle burden burn burst bury bus bush business busy butter button buyer
+cabin cable cactus cage cake calm camel camp canal cancel candle candy canvas canyon capital captain car card care cargo carpet carry cart carve case cash castle casual cat catch cattle cause cave ceiling celebrate cell cement center century cereal certain chain chair chalk chance change channel chaos chapter charge charm chart chase cheap check cheese chef cherry chest chicken chief child chill chip chocolate choice choose church circle circus citizen city civil claim class claw clay clean clear clerk clever click cliff climb clinic clock cloth cloud club clue coach coast code coffee coin cold collect color column combat come comedy comfort comic command comment common company compare compete complain complete compose compound computer concept concert concrete conduct confirm congress connect consent consist constant consult contact contain content contest context control convert cook cookie cool copy coral cord core corn corner correct cost cotton couch count county couple course cousin cover crack craft crash crater crawl crazy cream create credit creek crew cricket crime crisis crisp critic crop cross crowd crucial cruel cruise crumb crush cry crystal culture cup curious current curtain curve cushion custom cut cycle
+dad daily dairy daisy damage damp dance danger dare dark dash data date daughter dawn dead deal dear death debate debt decade decide declare decline decorate deep deer defeat defend define degree delay deliver demand dense dental deny depart depend deposit depth deputy derive describe desert design desk detail detect develop device devote diagram dial diamond diary dice diet differ digest digital dignity dilemma dinner direct dirt dirty discover discuss disease dish dismiss display distance ditch dive divide dizzy doctor dodge dog doll domain donate donor door dose double doubt dove dozen draft dragon drain drama draw dream dress drift drill drink drive drop drum dry duck dull dump dune dust duty dwarf dwell dynamic
+eager eagle early earn earth ease east easy eat echo edge edit educate effort egg either elbow elder elect elegant element elephant elite else embark emerge emit emotion employ empty enable enact end enemy energy engine enjoy enough enter entire entry equal equip era erase error erupt escape essay estate ethic evening event every exact exam example exceed excess excuse exercise exhibit exile exist exit expand expect explain explode export expose express extend extra eye
+fabric face factor fade fail faint fair faith fall false fame family famous fancy farm fashion fast fate father fault favor fear feather feature february federal fee feel fellow fence festival fetch fever fiber fiction field fierce figure file fill film filter final finance find fine finger finish fire firm first fiscal fish fit fitness fix flag flame flash flat flavor flee flesh flight flip float flock flood floor flour flow fluent fluid flush fly focus fog foil fold folk follow fond food fool foot force forest forget fork formal former fortune forum forward fossil foster found fountain fox fraction frame free freeze frequent fresh friend frog from frost frown frozen fruit fuel full fun funny furnace fury future fuzzy
+gadget gain galaxy gallery game gap garage garden garlic garment gas gather gauge gaze gear gem gender general genius gentle genuine gesture ghost giant gift giggle ginger giraffe girl give glad glance glare glass glide glimpse globe gloom glory glove glow glue goal goat gold golf good goose gorge gossip govern gown grab grace grade grain grand grant grape graph grasp grass grateful gravity great green greet grief grin grip grit grocery ground group grove grow guard guess guest guide guilt guitar gun gust guy gym
+habit hair half hall halt hamster hand handle hang happen happy harbor hard harm harvest hat have hazard head health hear heart heat heaven heavy hedge heel height hello helmet help hen hero hesitate hidden high hill hint hip hire history hit hobby hockey hold hole hollow holy home honest honey honor hook hope horizon horn horror horse hose hospital host hotel hour house hover hub huge human humble humor hungry hunt hurry hurt husband hybrid hymn
+ice icon idea ideal identify idle ignore ill image imagine immense immune impact impose improve impulse inch include income index indoor infant infect inform ingredient initial injury inner input insect inside insist inspire install instant insult intact intake integer intend intense interact interest internal interpret interval interview intimate invent invest invite involve iron island isolate issue item ivory
+jacket jade jaguar jail jam jar jargon jasmine jaw jazz jealous jeans jelly jet jewel jewelry jigsaw jingle job jockey jog join joint joke jolt journal journey jovial joy judge juice jumble jump jungle junior junk jury just justify javelin
+kale kangaroo karma kayak keen keep kelp kennel kernel ketchup kettle keyboard key kick kickoff kid kidney kiln kilt kin kind kindle kinetic king kingdom kiosk kiss kite kitten kiwi knack knee kneel knife knit knob knock knot know koala
+label labor ladder lady lake lamp land lane language lantern large laser last late laugh laundry lava law lawn lawsuit layer lazy lead leaf league lean learn leather leave lecture left leg legal leisure lemon lend length lens lesson letter level liberty library license lid life lift light lightning like limb limit line link lion liquid list listen little live lizard load loan lobster local locate lock lodge logic lonely long look loose lord lose loss lot loud lounge love loyal luck luggage lumber lunar lunch luxury lyric
+machine mad magic magnet maid mail main major make mammal manage manner mansion manual maple marble march margin marine market marriage mask mass master match material math matter maximum maze meadow meal mean measure meat medal media melody melt member memory mental mention menu mercy merge merit merry metal method middle might mild milk mill mind mine minimum minor mint minute miracle mirror misery miss mistake mix mobile model modern modest moment monitor monkey monster month mood moon moral more morning mosquito mother motion motor motto mountain mouse mouth move movie much mud muffin mule museum music must mutual mystery myth
+nail naive name napkin narrow nasty nation native nature navy near neat neck need needle negative neglect neighbor neither nerve nest net network neutral never new next nice night noble noise nominee noodle normal north nose notable note nothing notice notion novel now nuclear number nurse nut
+oak oath obey object oblige obscure observe obtain obvious ocean october odd offer office often oil old olive olympic omit once onion online only open opera opinion opponent option orange orbit orchard order organ origin orphan ostrich other otter ought ounce outcome outdoor outer output oval oven over owl own oxygen oyster
+pace pack paddle page pain paint pair palace palm panda panel panic paper parade parcel pardon parent park part partner party pass past patch path patient patrol pattern pause pave pay peace peak peanut pearl peasant pedal peer pen penalty pencil people pepper perfect perform perfume perhaps period permanent permit person pet phase phone photo piano pick picnic picture pie piece pig pigeon pile pilot pine pink pioneer pipe pirate pitch pizza place plain plan plane planet plant plastic plate play plaza please pledge plenty plot plug plum plunge plus pocket poem poet point polar police policy polish polite poll pond pony pool popular portion pose position possess post potato pottery poverty powder power praise predict prefer premium prepare present press pretend pretty prevent price pride priest prime prince print prior prison private prize problem process produce profit program project promise prompt proof proper protect proud prove provide public pudding pull pulp pulse pumpkin pupil purchase pure purity purpose purse push puzzle pyramid
+quack quail quake qualify quality quantum quartz queen quest question queue quick quiet quilt quit quiz quota quote quiver
+rabbit raccoon race radar radio rail rain raise rally ramp ranch random range rapid rare rate rather raven raw reach react read ready real realm reason rebel recall receive recent recipe record recycle reduce refer reflect reform refuse region register regret regular reject relax release relief rely remain remark remedy remember remind remote remove render rent repair repeat replace report rescue resemble reserve resist resolve resort resource respect respond rest restore result retain retire return reunion reveal review reward rhythm rib ribbon rice rich ride ridge rifle right rigid ring riot ripe ripple risk ritual rival river road roam roar roast robot robust rock rocket rogue role roll roof rookie room root rope rose rotate rough round route royal rubber rude rug rule run rural rust
+sack sacred saddle safe sail salad salary sale salon salt salute same sample sand satisfy sauce save scale scan scare scatter scene scent school science scissors scout scrap screen script sculpt sea search season seat second secret section secure seed seek seem segment select sell seminar senior sense sentence separate series serious serve session settle seven severe shade shadow shake shallow share shark sharp shed sheep sheet shelf shell sheriff shield shift shine ship shirt shock shoe shop shore short shout show shower shrimp shut shy sick side sigh sight sign silent silk silly silver similar simple since sing single sink siren sister situate six size skate sketch ski skill skin skirt skull slab slam sleep slice slide slight slim slip slope slow small smart smell smile smoke smooth snack snail snake snap snow soap soccer social sock soda soft soil solar soldier solid solution solve some son song soon sorry sort soul sound soup source south space spare spark speak special speed spell spend sphere spice spider spike spin spirit split sponsor spoon sport spot spring square squeeze squirrel stable stadium staff stage stairs stamp stand star stare start state station statue stay steady steak steal steam steel steep steer stem step stick still sting stock stomach stone stool story stove straight strain strange strategy stream street strength stress stretch strict strike string strip strong structure student studio study stuff style subject submit suburb succeed such sudden suffer sugar suggest suit summer sun super supply supreme sure surface surge surprise surround survey suspect sustain swallow swamp swap swarm swear sweat sweep sweet swell swift swim swing switch sword symbol symptom syrup system
+table tackle tail take tale talent talk tall tame tank tap tape target task taste tattoo taxi tea teach team tear technical teen telescope tell temper temple tempo tempt ten tenant tend tennis tension tent term terrace test text thank theater theme theory therapy there thick thief thin thing think third thirst thirty thorn thorough thought thousand thread threat three thrill thrive throat throne throw thumb thunder ticket tide tiger tight tile till timber time tiny tip tire tissue title toast today toddler toe together toilet token tomato tomorrow tone tongue tonight tool tooth top topic torch tornado total touch tough tour toward towel tower town toy trace track trade traffic trail train transfer transform translate trap travel tray tread treasure treat tree trend trial tribe trick trigger trim trio trip troop trophy trouble truck true trumpet trust truth try tube tuition tumble tuna tunnel turkey turn turtle tutor twelve twenty twice twin twist type typical
+ugly ultimate umbrella unable unaware uncle uncover under undo uniform unify union unique unit unite unity universe unknown unlock until unusual update upgrade uplift uphold upon upper upset urban urge urgent usage use useful usual utensil utility utmost utter utilize
+vacuum vague vain valley valve van vapor variety various vase vast vegetable vehicle velvet vendor venture venue verb verdict version very vessel veteran via vibrant victim victory video view village vintage violin virtual virus visa visible vision visit visual vital vivid vocal voice volcano volume vote voyage
+wage wagon wait wake walk wall walnut wander want ward warm warn wash waste watch water wave wax way weak wealth weapon wear weasel weather weave web wedding week weird welcome welfare well west wet whale wheat wheel when where whip whisper whistle white whole wide wife wild will win window wine wing winner winter wipe wire wisdom wise wish witness wolf woman wonder wood wool word work world worry worth wrap wreck wrestle wrist write wrong
+xerox xenon xray xylem xylophone xeroxed xenial xeric
+yacht yard yarn year yeast yellow yield yoga yogurt yolk yonder young youth yawn yodel yowl yummy
+zap zebra zeal zenith zero zest zigzag zinc zip zone zoo zoom zany zesty
+`;
+
+const DICT_WORDS = WORDS_TEXT.split(/\s+/).filter(function (w) { return w.length > 0; });
+const DICT = new Set(DICT_WORDS);
+const START_COUNTS = {};
+for (const w of DICT_WORDS) {
+  START_COUNTS[w[0]] = (START_COUNTS[w[0]] || 0) + 1;
+}
+
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function shuffle(arr, rng) {
+  const out = arr.slice();
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    const tmp = out[i]; out[i] = out[j]; out[j] = tmp;
+  }
+  return out;
+}
+
+function difficulty(letter) {
+  const count = START_COUNTS[letter] || 0;
+  const label = count >= 80 ? 'Easy' : count >= BRAVE_THRESHOLD ? 'Tricky' : 'Brave';
+  return { letter: letter, count: count, label: label, brave: count < BRAVE_THRESHOLD };
+}
+
+function charmTest(charm, word) {
+  if (!charm || !word) return false;
+  switch (charm.id) {
+    case 'long7': return word.length >= 7;
+    case 'long5': return word.length >= 5;
+    case 'double': return /(.)\1/.test(word);
+    case 'rare': return word.split('').some(function (c) { return RARE_LETTERS.has(c); });
+    case 'vowelEnd': return VOWELS.has(word[word.length - 1]);
+    case 'noRepeat': return new Set(word).size === word.length;
+    case 'twoVowels': return word.split('').filter(function (c) { return VOWELS.has(c); }).length >= 2;
+    case 'noE': return word.indexOf('e') === -1;
+    case 'endsE': return word[word.length - 1] === 'e';
+    case 'contains': return word.indexOf(charm.letter) !== -1;
+    case 'short4': return word.length === 4;
+    case 'short5': return word.length === 5;
+    case 'short3': return word.length === 3;
+    case 'plain': return word.split('').every(function (c) { return !RARE_LETTERS.has(c); });
+    case 'rareEnd': return RARE_LETTERS.has(word[word.length - 1]);
+    case 'anyWord': return true;
+    default: return false;
+  }
+}
+
+function charmLabel(charm) {
+  switch (charm.id) {
+    case 'long7': return 'Long glow — play a word with 7 or more letters.';
+    case 'long5': return 'Steady flame — play a word with 5 or more letters.';
+    case 'double': return 'Twin letters — include a double letter, like LL or EE.';
+    case 'rare': return 'Rare spark — include J, Q, X, Z, K, V, F, W or Y.';
+    case 'vowelEnd': return 'Soft landing — end your word with a vowel.';
+    case 'noRepeat': return 'Clean chain — use no repeated letters.';
+    case 'twoVowels': return 'Twin vowels — include at least two vowels.';
+    case 'noE': return 'No E — avoid the letter E entirely.';
+    case 'endsE': return 'Ember end — finish your word with E.';
+    case 'contains': return 'Hidden letter — include the letter ' + charm.letter.toUpperCase() + '.';
+    case 'short4': return 'Short spark — play a word with exactly 4 letters.';
+    case 'short5': return 'Neat five — play a word with exactly 5 letters.';
+    case 'short3': return 'Tiny flame — play a word with exactly 3 letters.';
+    case 'plain': return 'Plain flame — use no rare letters (no J, Q, X, Z, K, V, F, W or Y).';
+    case 'rareEnd': return 'Rare landing — end your word with J, Q, X, Z, K, V, F, W or Y.';
+    case 'anyWord': return 'Open flame — play any valid word.';
+    default: return 'Play a valid word.';
+  }
+}
+
+function makeDeck(rng) {
+  const base = [
+    { id: 'long7' }, { id: 'double' }, { id: 'rare' }, { id: 'vowelEnd' },
+    { id: 'noRepeat' }, { id: 'noE' }, { id: 'short3' }, { id: 'short5' },
+    { id: 'contains', letter: 'k' }, { id: 'contains', letter: 'a' },
+    { id: 'short4' }, { id: 'plain' }, { id: 'rareEnd' },
+    { id: 'short3' }, { id: 'plain' }
+  ];
+  return shuffle(base, rng);
+}
+
+function charmFeasible(charm, required, used) {
+  return DICT_WORDS.some(function (w) {
+    return (!required || w[0] === required) && !used.has(w) && charmTest(charm, w);
+  });
+}
+
+function drawCharm(state) {
+  for (let i = 0; i < state.deck.length; i++) {
+    if (charmFeasible(state.deck[i], state.required, state.used)) {
+      state.charm = state.deck.splice(i, 1)[0];
+      return state.charm;
+    }
+  }
+  const fallback = { id: 'long5' };
+  state.charm = charmFeasible(fallback, state.required, state.used) ? fallback : { id: 'anyWord' };
+  return state.charm;
+}
+
+function newGame(seed) {
+  const rng = mulberry32(typeof seed === 'number' ? seed : Math.floor(Math.random() * 1e9));
+  const state = {
+    phase: 'play',
+    turn: 1,
+    score: 0,
+    chain: [],
+    used: new Set(),
+    required: null,
+    deck: makeDeck(rng),
+    charm: null,
+    streak: 0,
+    charmsMet: 0,
+    hintsLeft: HINT_MAX,
+    hintDebt: 0,
+    hintWord: null,
+    input: '',
+    message: '',
+    lastAward: null,
+    bestWord: null
+  };
+  drawCharm(state);
+  return state;
+}
+
+const REASONS = {
+  tooShort: 'Too short — a word needs at least 3 letters.',
+  wrongStart: 'Wrong starting letter — this word must begin with the letter shown.',
+  used: 'Already used — each word can light the chain only once.',
+  notInDict: 'Not in the lantern dictionary — try another word.'
+};
+
+function scoreWord(state, raw) {
+  const word = String(raw || '').toLowerCase().replace(/[^a-z]/g, '');
+  const required = state.required;
+  const startOk = word.length === 0 ? null : (!required || word[0] === required);
+  const inDict = DICT.has(word);
+  const charmMet = word.length > 0 && charmTest(state.charm, word);
+  let valid = true;
+  let reason = null;
+  if (word.length < MIN_WORD) { valid = false; reason = 'tooShort'; }
+  else if (required && word[0] !== required) { valid = false; reason = 'wrongStart'; }
+  else if (state.used.has(word)) { valid = false; reason = 'used'; }
+  else if (!inDict) { valid = false; reason = 'notInDict'; }
+
+  const rareCount = word.split('').filter(function (c) { return RARE_LETTERS.has(c); }).length;
+  const breakdown = {
+    base: word.length,
+    rare: Math.min(RARE_CAP, rareCount),
+    charm: charmMet ? CHARM_POINTS : 0,
+    streak: charmMet ? Math.min(STREAK_CAP, STREAK_STEP * state.streak) : 0,
+    brave: required && difficulty(required).brave ? BRAVE_POINTS : 0,
+    hintDebt: state.hintDebt,
+    total: 0
+  };
+  breakdown.total = valid
+    ? Math.max(0, breakdown.base + breakdown.rare + breakdown.charm + breakdown.streak + breakdown.brave - breakdown.hintDebt)
+    : 0;
+
+  const nextLetter = word.length > 0 ? word[word.length - 1] : null;
+  return {
+    word: word,
+    valid: valid,
+    reason: reason,
+    reasonText: reason ? REASONS[reason] : '',
+    startOk: startOk,
+    inDict: inDict,
+    charmMet: charmMet,
+    breakdown: breakdown,
+    nextLetter: nextLetter,
+    nextDifficulty: nextLetter ? difficulty(nextLetter) : null
+  };
+}
+
+function preview(state) {
+  return scoreWord(state, state.input);
+}
+
+function submit(state) {
+  const result = scoreWord(state, state.input);
+  if (!result.valid) {
+    state.message = result.reasonText;
+    state.lastAward = null;
+    return result;
+  }
+  const award = result.breakdown.total;
+  state.score += award;
+  state.chain.push({ word: result.word, points: award, charmMet: result.charmMet });
+  state.used.add(result.word);
+  if (result.charmMet) {
+    state.charmsMet += 1;
+    state.streak += 1;
+  } else {
+    state.streak = 0;
+  }
+  if (!state.bestWord || award > state.bestWord.points) {
+    state.bestWord = { word: result.word, points: award };
+  }
+  state.required = result.nextLetter;
+  state.hintDebt = 0;
+  state.hintWord = null;
+  state.input = '';
+  state.message = result.word.toUpperCase() + ' lit the chain for +' + award + ' points.';
+  state.lastAward = result;
+  state.turn += 1;
+  if (state.turn > TURNS) {
+    state.phase = 'end';
+  } else {
+    drawCharm(state);
+  }
+  return result;
+}
+
+function applyKey(state, key) {
+  if (!state || state.phase !== 'play') return state;
+  if (key === 'Enter') {
+    submit(state);
+  } else if (key === 'Backspace') {
+    state.input = state.input.slice(0, -1);
+  } else if (/^[a-zA-Z]$/.test(key) && state.input.length < MAX_INPUT) {
+    state.input += key.toLowerCase();
+  }
+  return state;
+}
+
+function useHint(state) {
+  if (!state || state.phase !== 'play' || state.hintsLeft <= 0) return null;
+  let best = null;
+  let bestScore = -1;
+  for (const w of DICT_WORDS) {
+    if (state.required && w[0] !== state.required) continue;
+    if (state.used.has(w)) continue;
+    const s = scoreWord(state, w);
+    if (!s.valid) continue;
+    const value = s.breakdown.total * 100 + w.length;
+    if (value > bestScore) { bestScore = value; best = w; }
+  }
+  if (!best) return null;
+  state.hintsLeft -= 1;
+  state.hintDebt += HINT_COST;
+  state.hintWord = best;
+  return best;
+}
+
+function endStats(state) {
+  return {
+    win: state.score >= TARGET,
+    score: state.score,
+    shortfall: Math.max(0, TARGET - state.score),
+    bestWord: state.bestWord,
+    charmsMet: state.charmsMet,
+    turnsPlayed: state.chain.length,
+    hintsUsed: HINT_MAX - state.hintsLeft
+  };
+}
+
+globalThis.Chainlight = {
+  TARGET: TARGET, TURNS: TURNS, BRAVE_THRESHOLD: BRAVE_THRESHOLD,
+  DICT_WORDS: DICT_WORDS, DICT: DICT, START_COUNTS: START_COUNTS,
+  difficulty: difficulty, charmTest: charmTest, charmLabel: charmLabel,
+  newGame: newGame, scoreWord: scoreWord, preview: preview,
+  submit: submit, applyKey: applyKey, useHint: useHint, endStats: endStats
+};
+
+/* ---------- Browser wiring (skipped under Node tests) ---------- */
+if (typeof document !== 'undefined') {
+  const $ = function (id) { return document.getElementById(id); };
+  let state = null;
+  let flareTimer = null;
+
+  function lanternLevel() {
+    if (!state) return 0;
+    return Math.min(1, state.score / TARGET);
+  }
+
+  function renderLantern() {
+    const level = lanternLevel();
+    const glow = $('lantern-glow');
+    const flame = $('lantern-flame');
+    glow.setAttribute('opacity', String(0.12 + level * 0.55));
+    glow.setAttribute('r', String(40 + level * 26));
+    flame.setAttribute('opacity', String(0.25 + level * 0.75));
+    $('progress-bar').style.width = (level * 100) + '%';
+    $('progress-text').textContent = (state ? state.score : 0) + ' / ' + TARGET;
+  }
+
+  function checkLine(ok, yesText, noText) {
+    if (ok === null) return '<li class="check-neutral">' + noText + '</li>';
+    return ok
+      ? '<li class="check-ok">&#10003; ' + yesText + '</li>'
+      : '<li class="check-bad">&#10007; ' + noText + '</li>';
+  }
+
+  function render() {
+    renderLantern();
+    if (!state) return;
+    $('turn-text').textContent = Math.min(state.turn, TURNS) + ' / ' + TURNS;
+    $('score-text').textContent = String(state.score);
+    $('hints-text').textContent = String(state.hintsLeft);
+    const streakChip = $('streak-chip');
+    if (state.streak >= 1) {
+      streakChip.hidden = false;
+      $('streak-text').textContent = 'x' + state.streak + ' (next Charm +' + Math.min(STREAK_CAP, STREAK_STEP * state.streak) + ')';
+    } else {
+      streakChip.hidden = true;
+    }
+
+    if (state.required) {
+      const d = difficulty(state.required);
+      $('required-letter').textContent = state.required.toUpperCase();
+      $('required-difficulty').textContent = d.count + ' dictionary words start with ' + d.letter.toUpperCase() + ' — ' + d.label + (d.brave ? ' start: this word earns +' + BRAVE_POINTS : '');
+      $('required-difficulty').className = d.brave ? 'difficulty-brave' : 'difficulty-normal';
+    } else {
+      $('required-letter').textContent = 'Any letter';
+      $('required-difficulty').textContent = 'Your first word can start anywhere.';
+      $('required-difficulty').className = 'difficulty-normal';
+    }
+
+    $('charm-text').textContent = charmLabel(state.charm);
+
+    const trail = $('chain-trail');
+    if (state.chain.length === 0) {
+      trail.innerHTML = '<span id="chain-empty">No words yet — your first word can start anywhere.</span>';
+    } else {
+      trail.innerHTML = state.chain.map(function (entry, i) {
+        const cls = entry.charmMet ? 'chain-chip charm-hit' : 'chain-chip';
+        const arrow = i > 0 ? '<span class="chain-arrow">&rarr;</span>' : '';
+        return arrow + '<span class="' + cls + '">' + entry.word.toUpperCase() + ' <small>+' + entry.points + '</small></span>';
+      }).join('');
+    }
+
+    const tiles = $('input-tiles');
+    if (state.phase === 'end') {
+      tiles.innerHTML = '<span class="tile-placeholder">Game over</span>';
+    } else if (state.input.length === 0) {
+      tiles.innerHTML = '<span class="tile-placeholder">Type a word…</span>';
+    } else {
+      tiles.innerHTML = state.input.split('').map(function (c, i) {
+        const cls = i === state.input.length - 1 ? 'tile tile-last' : 'tile';
+        return '<span class="' + cls + '">' + c.toUpperCase() + '</span>';
+      }).join('');
+    }
+
+    $('message').textContent = state.message || '';
+    $('hint-text').textContent = state.hintWord
+      ? 'Hint: try ' + state.hintWord.toUpperCase() + ' (−' + HINT_COST + ' on this word).'
+      : '';
+    $('hint-btn').disabled = state.hintsLeft <= 0 || state.phase !== 'play';
+    $('submit-btn').disabled = state.phase !== 'play';
+    $('clear-btn').disabled = state.phase !== 'play';
+
+    const p = preview(state);
+    $('charm-state').textContent = state.input.length === 0
+      ? ''
+      : p.charmMet ? 'Charm met: +' + CHARM_POINTS : 'Charm not met yet.';
+
+    let checks = '';
+    if (state.input.length === 0) {
+      checks = '<li class="check-neutral">Start typing to see the live preview.</li>';
+    } else {
+      checks += state.required
+        ? checkLine(p.startOk, 'Starts with ' + state.required.toUpperCase(), 'Must start with ' + state.required.toUpperCase())
+        : '<li class="check-ok">&#10003; First word: any start</li>';
+      checks += p.word.length < MIN_WORD
+        ? '<li class="check-neutral">Keep typing — words need 3+ letters.</li>'
+        : checkLine(p.inDict, 'In the dictionary', 'Not in the dictionary');
+      checks += checkLine(p.charmMet, 'Charm met (+' + CHARM_POINTS + ')', 'Charm not met');
+    }
+    $('preview-checks').innerHTML = checks;
+
+    const b = p.breakdown;
+    if (state.input.length === 0) {
+      $('preview-breakdown').innerHTML = '';
+      $('preview-next').textContent = '';
+    } else if (!p.valid) {
+      $('preview-breakdown').innerHTML = '<p class="preview-total">0 points — ' + p.reasonText + '</p>';
+      $('preview-next').textContent = p.nextLetter
+        ? 'If fixed, the next word would start with ' + p.nextLetter.toUpperCase() + ' (' + p.nextDifficulty.count + ' words, ' + p.nextDifficulty.label + ').'
+        : '';
+    } else {
+      const rows = [
+        ['Word length', '+' + b.base],
+        ['Rare letters', '+' + b.rare],
+        ['Charm', '+' + b.charm],
+        ['Streak', '+' + b.streak],
+        ['Brave start', '+' + b.brave]
+      ];
+      if (b.hintDebt > 0) rows.push(['Hint cost', '−' + b.hintDebt]);
+      $('preview-breakdown').innerHTML =
+        rows.map(function (r) { return '<div class="preview-row"><span>' + r[0] + '</span><span>' + r[1] + '</span></div>'; }).join('') +
+        '<div class="preview-row preview-total-row"><span>Total</span><span>' + b.total + ' points</span></div>';
+      $('preview-next').textContent = 'Next word must start with ' + p.nextLetter.toUpperCase() +
+        ' — ' + p.nextDifficulty.count + ' dictionary words (' + p.nextDifficulty.label + ')' +
+        (p.nextDifficulty.brave ? ': a Brave start worth +' + BRAVE_POINTS + '.' : '.');
+    }
+
+    if (state.phase === 'end') {
+      const stats = endStats(state);
+      $('end-panel').hidden = false;
+      $('end-title').textContent = stats.win ? 'The lantern is lit!' : 'The lantern stays dark';
+      $('end-score').textContent = stats.win
+        ? 'You reached ' + stats.score + ' points in ' + stats.turnsPlayed + ' words.'
+        : 'You scored ' + stats.score + ' points — ' + stats.shortfall + ' short of ' + TARGET + '.';
+      $('end-stats').innerHTML =
+        '<li>Best word: <strong>' + (stats.bestWord ? stats.bestWord.word.toUpperCase() + ' (+' + stats.bestWord.points + ')' : '—') + '</strong></li>' +
+        '<li>Charms met: <strong>' + stats.charmsMet + ' / ' + TURNS + '</strong></li>' +
+        '<li>Hints used: <strong>' + stats.hintsUsed + '</strong></li>';
+    } else {
+      $('end-panel').hidden = true;
+    }
+  }
+
+  function flare() {
+    const lantern = $('lantern');
+    lantern.classList.remove('flare');
+    void lantern.offsetWidth;
+    lantern.classList.add('flare');
+    if (flareTimer) clearTimeout(flareTimer);
+    flareTimer = setTimeout(function () { lantern.classList.remove('flare'); }, 1400);
+  }
+
+  function startGame() {
+    const seedMatch = typeof location !== 'undefined' && location.hash.match(/seed=(\d+)/);
+    state = newGame(seedMatch ? parseInt(seedMatch[1], 10) : undefined);
+    $('howto').hidden = true;
+    $('game').hidden = false;
+    render();
+  }
+
+  $('start-btn').addEventListener('click', startGame);
+  $('again-btn').addEventListener('click', startGame);
+  $('submit-btn').addEventListener('click', function () {
+    if (!state) return;
+    const before = state.chain.length;
+    submit(state);
+    if (state.chain.length > before) flare();
+    render();
+  });
+  $('hint-btn').addEventListener('click', function () {
+    if (!state) return;
+    useHint(state);
+    render();
+  });
+  $('clear-btn').addEventListener('click', function () {
+    if (!state) return;
+    state.input = '';
+    render();
+  });
+
+  document.addEventListener('keydown', function (event) {
+    if (!state || state.phase !== 'play') return;
+    if (event.key === 'Backspace' || event.key === 'Enter') event.preventDefault();
+    const before = state.chain.length;
+    applyKey(state, event.key);
+    if (state.chain.length > before) flare();
+    render();
+  });
+
+  renderLantern();
+}
+</script>
+</body>
+</html>
